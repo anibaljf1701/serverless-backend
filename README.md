@@ -57,17 +57,32 @@ La plantilla está en [template.yaml](template.yaml). Define una `AWS::Serverles
 
 ## Desarrollo
 
+Instala las dependencias de desarrollo y ejecuta la suite rápida. Usa `TestClient` con `InMemoryItemRepository`; no requiere Docker ni AWS:
+
 ```sh
 pip install -r requirements-dev.txt
+make test-unit
+```
+
+La suite de integración levanta DynamoDB Local con Docker Compose, construye la Lambda con SAM y prueba la API a través de `sam local start-api`. Requiere Docker con Compose, AWS SAM CLI y `curl`; no despliega ni llama a AWS:
+
+```sh
+make test-integration
+```
+
+`PYTHON` se puede sobrescribir si el intérprete no está en `.venv/bin/python`, por ejemplo `make test-unit PYTHON=python3`. `SAM_API_URL` permite cambiar el URL local de la API. DynamoDB Local y la API SAM se detienen al finalizar el target.
+
+Para correr los chequeos individuales del pipeline:
+
+```sh
 ruff check .
-python -m pytest -q
 sam validate --lint
 sam build
 ```
 
 ## Integración continua
 
-El workflow `.github/workflows/ci.yml` se ejecuta en cada push y pull request. GitHub Actions configura Python 3.12, instala las dependencias de desarrollo y verifica:
+El workflow `.github/workflows/ci.yml` se ejecuta en cada push y pull request. GitHub Actions configura Python 3.12, instala las dependencias de desarrollo y ejecuta la suite unitaria rápida, Ruff y las validaciones/build de SAM. La suite de integración es optativa en CI porque requiere Docker y SAM CLI.
 
 - estilo y errores comunes con Ruff;
 - la suite de pruebas con Pytest;

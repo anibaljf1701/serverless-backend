@@ -1,59 +1,19 @@
 from collections.abc import Generator
-from typing import Any
 from unittest.mock import Mock
 
 import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
-from app import DynamoItemStore, app, decode_token, get_store
-
-
-class MemoryItemStore:
-    def __init__(self) -> None:
-        self.items: dict[str, dict[str, Any]] = {}
-
-    def create(self, item_id: str, data: dict[str, Any]) -> dict[str, Any]:
-        item = {"id": item_id, "data": data.copy()}
-        self.items[item_id] = item
-        return item
-
-    def get(self, item_id: str) -> dict[str, Any] | None:
-        return self.items.get(item_id)
-
-    def list(
-        self,
-        limit: int,
-        _next_token: str | None,
-    ) -> tuple[list[dict[str, Any]], str | None]:
-        decode_token(_next_token)
-        return list(self.items.values())[:limit], None
-
-    def replace(self, item_id: str, data: dict[str, Any]) -> dict[str, Any] | None:
-        if item_id not in self.items:
-            return None
-        self.items[item_id] = {"id": item_id, "data": data.copy()}
-        return self.items[item_id]
-
-    def upsert(self, item_id: str, data: dict[str, Any]) -> dict[str, Any]:
-        self.items[item_id] = {"id": item_id, "data": data.copy()}
-        return self.items[item_id]
-
-    def patch(self, item_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
-        if item_id not in self.items:
-            return None
-        self.items[item_id]["data"].update(changes)
-        return self.items[item_id]
-
-    def delete(self, item_id: str) -> bool:
-        return self.items.pop(item_id, None) is not None
+from app import app, get_repository
+from repositories import DynamoDBItemRepository, InMemoryItemRepository
 
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
     monkeypatch.setenv("ALLOW_CLIENT_ID_UPSERT", "false")
-    store = MemoryItemStore()
-    app.dependency_overrides[get_store] = lambda: store
+    repository = InMemoryItemRepository()
+    app.dependency_overrides[get_repository] = lambda: repository
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -187,9 +147,9 @@ def test_dynamo_patch_uses_atomic_update_expression() -> None:
     table.update_item.return_value = {
         "Attributes": {"id": "item-1", "data": {"name": "Updated", "quantity": 2}}
     }
-    store = DynamoItemStore(table)
+    repository = DynamoDBItemRepository(table)
 
-    result = store.patch("item-1", {"name": "Updated", "quantity": 2})
+    result = repository.patch("item-1", {"name": "Updated", "quantity": 2})
 
     assert result == {"id": "item-1", "data": {"name": "Updated", "quantity": 2}}
     table.get_item.assert_not_called()
@@ -214,14 +174,14 @@ def test_dynamo_patch_missing_item_returns_none() -> None:
         {"Error": {"Code": "ConditionalCheckFailedException"}}, "UpdateItem"
     )
 
-    assert DynamoItemStore(table).patch("missing", {"name": "Updated"}) is None
+    assert DynamoDBItemRepository(table).patch("missing", {"name": "Updated"}) is None
 
 
 def test_dynamo_upsert_does_not_require_existing_item() -> None:
     table = Mock()
-    store = DynamoItemStore(table)
+    repository = DynamoDBItemRepository(table)
 
-    result = store.upsert("client-id", {"name": "Created"})
+    result = repository.upsert("client-id", {"name": "Created"})
 
     assert result == {"id": "client-id", "data": {"name": "Created"}}
     table.put_item.assert_called_once_with(Item={"id": "client-id", "data": {"name": "Created"}})

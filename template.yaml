@@ -13,6 +13,10 @@ Parameters:
       - "true"
       - "false"
     Description: Allow PUT to create items using the client-provided ID.
+  DynamoDbEndpointUrl:
+    Type: String
+    Default: ""
+    Description: Optional DynamoDB endpoint override for local development.
 
 Globals:
   Function:
@@ -25,6 +29,8 @@ Globals:
           Ref: ItemsTable
         ALLOW_CLIENT_ID_UPSERT:
           Ref: AllowClientIdUpsert
+        DYNAMODB_ENDPOINT_URL:
+          Ref: DynamoDbEndpointUrl
 
 Resources:
   PublicApi:
