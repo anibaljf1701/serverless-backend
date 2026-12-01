@@ -49,7 +49,7 @@ La plantilla está en [template.yaml](template.yaml). Define una `AWS::Serverles
 ```sh
 pip install -r requirements-dev.txt
 ruff check .
-pytest
+python -m pytest -q
 sam validate --lint
 sam build
 ```
