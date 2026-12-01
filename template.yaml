@@ -6,6 +6,13 @@ Parameters:
   AllowedOrigin:
     Type: String
     Description: Single web origin allowed by API Gateway CORS.
+  AllowClientIdUpsert:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Allow PUT to create items using the client-provided ID.
 
 Globals:
   Function:
@@ -16,6 +23,8 @@ Globals:
       Variables:
         ITEMS_TABLE:
           Ref: ItemsTable
+        ALLOW_CLIENT_ID_UPSERT:
+          Ref: AllowClientIdUpsert
 
 Resources:
   PublicApi:

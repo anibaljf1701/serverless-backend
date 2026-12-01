@@ -35,6 +35,10 @@ class MemoryItemStore:
         self.items[item_id] = {"id": item_id, "data": data.copy()}
         return self.items[item_id]
 
+    def upsert(self, item_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        self.items[item_id] = {"id": item_id, "data": data.copy()}
+        return self.items[item_id]
+
     def patch(self, item_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
         if item_id not in self.items:
             return None
@@ -46,7 +50,8 @@ class MemoryItemStore:
 
 
 @pytest.fixture
-def client() -> Generator[TestClient, None, None]:
+def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
+    monkeypatch.setenv("ALLOW_CLIENT_ID_UPSERT", "false")
     store = MemoryItemStore()
     app.dependency_overrides[get_store] = lambda: store
     with TestClient(app) as test_client:
@@ -95,6 +100,22 @@ def test_missing_item_returns_not_found(client: TestClient) -> None:
     assert client.delete("/items/missing").status_code == 404
 
 
+def test_put_creates_missing_item_when_client_id_upsert_enabled(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ALLOW_CLIENT_ID_UPSERT", "true")
+
+    response = client.put("/items/client-id", json={"name": "Created"})
+
+    assert response.status_code == 200
+    assert response.json() == {"id": "client-id", "data": {"name": "Created"}}
+
+    replaced = client.put("/items/client-id", json={"name": "Replaced"})
+    assert replaced.status_code == 200
+    assert replaced.json() == {"id": "client-id", "data": {"name": "Replaced"}}
+
+
 def test_invalid_next_token_returns_bad_request(client: TestClient) -> None:
     response = client.get("/items", params={"next_token": "%%%"})
     assert response.status_code == 400
@@ -134,3 +155,13 @@ def test_dynamo_patch_missing_item_returns_none() -> None:
     )
 
     assert DynamoItemStore(table).patch("missing", {"name": "Updated"}) is None
+
+
+def test_dynamo_upsert_does_not_require_existing_item() -> None:
+    table = Mock()
+    store = DynamoItemStore(table)
+
+    result = store.upsert("client-id", {"name": "Created"})
+
+    assert result == {"id": "client-id", "data": {"name": "Created"}}
+    table.put_item.assert_called_once_with(Item={"id": "client-id", "data": {"name": "Created"}})

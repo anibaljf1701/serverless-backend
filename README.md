@@ -5,10 +5,10 @@ Plantilla de una API REST con FastAPI, AWS Lambda, API Gateway REST API v1 y Dyn
 ## Endpoints
 
 - `GET /health` y `GET /healts`: health check, sin dependencia de DynamoDB.
-- `POST /items`: crea un elemento y genera su `id`; requiere API Key.
+- `POST /items`: crea un elemento y genera su `id` con UUID v4; requiere API Key.
 - `GET /items`: lista elementos; acepta `limit` (1-100) y `next_token`.
 - `GET /items/{id}`: obtiene un elemento.
-- `PUT /items/{id}`: reemplaza su documento completo; requiere API Key.
+- `PUT /items/{id}`: reemplaza su documento completo; requiere API Key. Por defecto devuelve 404 si el elemento no existe. Con `ALLOW_CLIENT_ID_UPSERT=true`, también lo crea usando el `id` de la ruta.
 - `PATCH /items/{id}`: combina los campos recibidos con el documento actual; requiere API Key.
 - `DELETE /items/{id}`: elimina el elemento; requiere API Key.
 
@@ -30,8 +30,10 @@ sam deploy --guided
 Durante el despliegue, configura `AllowedOrigin` con el origen exacto del cliente web, por ejemplo `https://app.example.com`. Es un único origen y no tiene valor por defecto, por lo que debes indicarlo en cada despliegue. El stack muestra `ApiUrl` al terminar. Para probar localmente con SAM y Docker:
 
 ```sh
-sam local start-api --parameter-overrides AllowedOrigin=http://localhost:3000
+sam local start-api --parameter-overrides AllowedOrigin=http://localhost:3000 AllowClientIdUpsert=true
 ```
+
+El parámetro SAM `AllowClientIdUpsert` configura la variable de entorno `ALLOW_CLIENT_ID_UPSERT` en Lambda y tiene valor por defecto `false`. Para habilitar el upsert al desplegar, pasa `AllowClientIdUpsert=true` a `sam deploy` o selecciónalo durante `sam deploy --guided`. `POST /items` continúa generando un UUID v4 independientemente de esta opción.
 
 La plantilla está en [template.yaml](template.yaml). Define una `AWS::Serverless::Api` con endpoint regional y rutas explícitas para aplicar API Key solo a las operaciones de escritura. CORS permite el origen configurado y el header `x-api-key`.
 

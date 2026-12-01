@@ -32,6 +32,8 @@ class ItemStore(Protocol):
 
     def replace(self, item_id: str, data: dict[str, Any]) -> dict[str, Any] | None: ...
 
+    def upsert(self, item_id: str, data: dict[str, Any]) -> dict[str, Any]: ...
+
     def patch(self, item_id: str, changes: dict[str, Any]) -> dict[str, Any] | None: ...
 
     def delete(self, item_id: str) -> bool: ...
@@ -110,6 +112,11 @@ class DynamoItemStore:
                 return None
             raise
         return {"id": item_id, "data": data}
+
+    def upsert(self, item_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        record = self._record(item_id, data)
+        self.table.put_item(Item=record)
+        return record
 
     def patch(self, item_id: str, changes: dict[str, Any]) -> dict[str, Any] | None:
         expression_names = {"#data": "data"}
@@ -208,6 +215,9 @@ async def replace_item(
     data: dict[str, Any],
     store: ItemStore = Depends(get_store),
 ) -> dict[str, Any]:
+    if os.environ.get("ALLOW_CLIENT_ID_UPSERT", "false").lower() == "true":
+        return store.upsert(item_id, data)
+
     item = store.replace(item_id, data)
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found")
