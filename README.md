@@ -14,9 +14,18 @@ Plantilla de una API REST con FastAPI, AWS Lambda, API Gateway REST API v1 y Dyn
 
 Las escrituras protegidas deben enviar el API Key en el header `x-api-key`. SAM crea una clave y un Usage Plan por API; obtén el valor desde API Gateway y distribúyelo como secreto, nunca lo guardes en el repositorio. Las lecturas y los health checks siguen siendo públicos.
 
-El cuerpo de escritura es un objeto JSON arbitrario. Las respuestas individuales tienen la forma `{"id":"...","data":{...}}`; la lista responde `{"items":[...],"next_token":null}`. `PATCH` combina únicamente el primer nivel del objeto.
+Los cuerpos de `POST` y `PUT` requieren `name`, `description` y `status`; `metadata` es opcional y por defecto queda como `{}`. El modelo Pydantic rechaza campos adicionales en la raíz. Para atributos propios de cada dominio, usa `metadata`, que acepta un objeto JSON anidado:
 
-La tabla almacena cada documento como JSON en el atributo `data`, por lo que admite campos anidados y números JSON sin requerir un esquema de dominio.
+```json
+{
+	"name": "Example",
+	"description": "Example item",
+	"status": "active",
+	"metadata": {"custom_attribute": "value"}
+}
+```
+
+`PATCH` acepta cualquier subconjunto de esos campos, rechaza campos desconocidos y valores `null`; combina solo el primer nivel, así que enviar `metadata` reemplaza el objeto metadata completo. Las respuestas individuales tienen la forma `{"id":"...","data":{...}}`; la lista responde `{"items":[...],"next_token":null}`. Para adaptar el esquema, modifica `ItemData` y `ItemPatch` en `app.py`; mantén en `metadata` los atributos que deban seguir siendo dinámicos.
 
 ## Despliegue
 

@@ -10,12 +10,36 @@ import boto3
 from botocore.exceptions import ClientError
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from mangum import Mangum
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class ItemData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str
+    status: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ItemPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    description: str | None = None
+    status: str | None = None
+    metadata: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def reject_explicit_nulls(self) -> "ItemPatch":
+        if any(getattr(self, field_name) is None for field_name in self.model_fields_set):
+            raise ValueError("PATCH fields cannot be null")
+        return self
 
 
 class ItemRead(BaseModel):
     id: str
-    data: dict[str, Any]
+    data: ItemData
 
 
 class ItemPage(BaseModel):
@@ -185,10 +209,10 @@ async def health() -> dict[str, str]:
 
 @app.post("/items", status_code=status.HTTP_201_CREATED, response_model=ItemRead)
 async def create_item(
-    data: dict[str, Any],
+    data: ItemData,
     store: ItemStore = Depends(get_store),
 ) -> dict[str, Any]:
-    return store.create(str(uuid4()), data)
+    return store.create(str(uuid4()), data.model_dump())
 
 
 @app.get("/items", response_model=ItemPage)
@@ -212,13 +236,14 @@ async def get_item(item_id: str, store: ItemStore = Depends(get_store)) -> dict[
 @app.put("/items/{item_id}", response_model=ItemRead)
 async def replace_item(
     item_id: str,
-    data: dict[str, Any],
+    data: ItemData,
     store: ItemStore = Depends(get_store),
 ) -> dict[str, Any]:
+    item_data = data.model_dump()
     if os.environ.get("ALLOW_CLIENT_ID_UPSERT", "false").lower() == "true":
-        return store.upsert(item_id, data)
+        return store.upsert(item_id, item_data)
 
-    item = store.replace(item_id, data)
+    item = store.replace(item_id, item_data)
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found")
     return item
@@ -227,10 +252,10 @@ async def replace_item(
 @app.patch("/items/{item_id}", response_model=ItemRead)
 async def patch_item(
     item_id: str,
-    changes: dict[str, Any],
+    changes: ItemPatch,
     store: ItemStore = Depends(get_store),
 ) -> dict[str, Any]:
-    item = store.patch(item_id, changes)
+    item = store.patch(item_id, changes.model_dump(exclude_unset=True))
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found")
     return item
