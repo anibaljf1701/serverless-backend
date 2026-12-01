@@ -3,18 +3,21 @@ from unittest.mock import Mock
 
 import pytest
 from botocore.exceptions import ClientError
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
-from app import app, get_repository
+from app import app, get_repository, verify_access
 from repositories import DynamoDBItemRepository, InMemoryItemRepository
 
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
     monkeypatch.setenv("ALLOW_CLIENT_ID_UPSERT", "false")
+    monkeypatch.setenv("ACCESS_MODE", "api-key")
     repository = InMemoryItemRepository()
     app.dependency_overrides[get_repository] = lambda: repository
-    with TestClient(app) as test_client:
+    with TestClient(app, headers={"x-api-key": "unit-test-key"}) as test_client:
         yield test_client
     app.dependency_overrides.clear()
 
@@ -58,6 +61,59 @@ def test_health_endpoint(path: str, client: TestClient) -> None:
     response = client.get(path)
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_reads_are_public_and_writes_require_api_key(client: TestClient) -> None:
+    created = client.post(
+        "/items",
+        json={"name": "Public read", "description": "Readable", "status": "active"},
+    )
+    item_id = created.json()["id"]
+
+    with TestClient(app) as unauthenticated_client:
+        assert unauthenticated_client.get("/items").status_code == 200
+        assert unauthenticated_client.get(f"/items/{item_id}").status_code == 200
+        denied = unauthenticated_client.post(
+            "/items",
+            json={"name": "Denied", "description": "No key", "status": "active"},
+        )
+
+    assert denied.status_code == 401
+
+
+def test_verify_access_jwt_requires_gateway_verified_claims(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ACCESS_MODE", "jwt")
+    authorized_request = Request(
+        {
+            "type": "http",
+            "aws.event": {
+                "requestContext": {
+                    "authorizer": {"jwt": {"claims": {"sub": "user-123"}}}
+                }
+            },
+        }
+    )
+    unauthenticated_request = Request({"type": "http", "aws.event": {}})
+
+    verify_access(authorized_request)
+    with pytest.raises(HTTPException) as error:
+        verify_access(unauthenticated_request)
+
+    assert error.value.status_code == 401
+
+
+def test_write_route_rejects_jwt_mode_without_authorizer_context(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ACCESS_MODE", "jwt")
+
+    response = client.post(
+        "/items",
+        json={"name": "Denied", "description": "No claims", "status": "active"},
+    )
+
+    assert response.status_code == 401
 
 
 def test_missing_item_returns_not_found(client: TestClient) -> None:

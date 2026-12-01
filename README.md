@@ -12,7 +12,7 @@ Plantilla de una API REST con FastAPI, AWS Lambda, API Gateway REST API v1 y Dyn
 - `PATCH /items/{id}`: combina los campos recibidos con el documento actual; requiere API Key.
 - `DELETE /items/{id}`: elimina el elemento; requiere API Key.
 
-Las escrituras protegidas deben enviar el API Key en el header `x-api-key`. SAM crea una clave y un Usage Plan por API; obtén el valor desde API Gateway y distribúyelo como secreto, nunca lo guardes en el repositorio. Las lecturas y los health checks siguen siendo públicos.
+Las escrituras protegidas deben enviar el API Key en el header `x-api-key`. SAM crea una clave y un Usage Plan por API; obtén el valor desde API Gateway y distribúyelo como secreto, nunca lo guardes en el repositorio. Las lecturas y los health checks siguen siendo públicos y están sujetos al throttling de etapa de API Gateway.
 
 Los cuerpos de `POST` y `PUT` requieren `name`, `description` y `status`; `metadata` es opcional y por defecto queda como `{}`. El modelo Pydantic rechaza campos adicionales en la raíz. Para atributos propios de cada dominio, usa `metadata`, que acepta un objeto JSON anidado:
 
@@ -46,13 +46,21 @@ El parámetro SAM `AllowClientIdUpsert` configura la variable de entorno `ALLOW_
 
 La plantilla está en [template.yaml](template.yaml). Define una `AWS::Serverless::Api` con endpoint regional y rutas explícitas para aplicar API Key solo a las operaciones de escritura. CORS permite el origen configurado y el header `x-api-key`.
 
+## Autorización
+
+Los endpoints de escritura comparten `Depends(verify_access)` en `app.py`; la lógica de negocio no conoce el mecanismo de autorización. `AccessMode` vale `api-key` por defecto. En ese modo FastAPI requiere que llegue `x-api-key`, mientras API Gateway valida el valor de la clave y aplica el Usage Plan. Si se ejecuta FastAPI fuera de API Gateway, esa comprobación de presencia **no valida el secreto**: configura autenticación real en el proxy/authorizer que la exponga.
+
+La plantilla configura throttling best-effort en el stage para todos los métodos, incluidos los GET públicos: `StageThrottleRateLimit` (100 req/s por defecto) y `StageThrottleBurstLimit` (200 por defecto). Este límite es compartido por el stage y no es una cuota por usuario o consumidor.
+
+Para migrar a JWT/OIDC, API Gateway HTTP API v2 ofrece `JwtAuthorizer` y soporta proveedores OIDC que publiquen issuer y audience compatibles. El ejemplo comentado en `template.yaml` muestra la configuración. Activá `AccessMode=jwt`, reemplazá `AWS::Serverless::Api` por `AWS::Serverless::HttpApi`, cambiá los eventos SAM de `Api` a `HttpApi` y marcá las rutas de escritura con `Auth.Authorizer: JwtAuthorizer`. La dependencia `verify_access` acepta el contexto de claims que Mangum recibe después de que API Gateway valide la firma, issuer y audience del JWT; los GET siguen públicos si no se les asigna authorizer. La lógica de negocio y las funciones de endpoint no necesitan cambios. Para RBAC, agrega validaciones explícitas de scopes/claims; la presencia de claims por sí sola no concede un rol.
+
 ## Seguridad y costos
 
-- `POST`, `PUT`, `PATCH` y `DELETE` requieren `x-api-key`; API Gateway rechaza solicitudes sin clave antes de invocar Lambda.
+- `POST`, `PUT`, `PATCH` y `DELETE` requieren `x-api-key` en el modo default; API Gateway rechaza claves ausentes o inválidas antes de invocar Lambda.
 - `GET /items`, `GET /items/{id}`, `/health` y `/healts` no requieren clave y son públicos. No los uses para exponer datos privados sin añadir autorización.
-- El API Key identifica una aplicación y habilita el Usage Plan, pero **no es autenticación de usuario ni autorización fuerte**. Una clave incluida en JavaScript o una app distribuida puede extraerse y reutilizarse. No la publiques en el frontend ni la almacenes en Git; rótala si se filtra.
+- El API Key identifica una aplicación y habilita el Usage Plan, pero **no es autenticación de usuario ni autorización fuerte**. Una clave incluida en JavaScript o una app distribuida puede extraerse y reutilizarse. No la publiques en el frontend ni la almacenes en Git; rótala si se filtra. Úsala para límites de consumo, no para proteger datos sensibles ni decidir permisos por usuario.
 - CORS permite al navegador leer respuestas solo desde el origen configurado en `AllowedOrigin`. CORS **no bloquea clientes que no sean navegadores ni sustituye autenticación**; la URL sigue siendo accesible desde Internet.
-- Para datos sensibles o clientes públicos, añade Cognito/JWT o un authorizer y verifica permisos por usuario. El Usage Plan ayuda con cuotas y throttling, pero no es una garantía contra abuso.
+- Para datos sensibles, privados por usuario o con roles, migra a JWT/OIDC y verifica scopes/claims por usuario. El Usage Plan ayuda con cuotas y throttling, pero no es una garantía contra abuso.
 - DynamoDB usa facturación bajo demanda. `GET /items` usa `Scan`, apropiada para una plantilla pequeña, pero puede ser costosa en tablas grandes.
 
 ## Desarrollo
@@ -83,10 +91,5 @@ sam build
 ## Integración continua
 
 El workflow `.github/workflows/ci.yml` se ejecuta en cada push y pull request. GitHub Actions configura Python 3.12, instala las dependencias de desarrollo y ejecuta la suite unitaria rápida, Ruff y las validaciones/build de SAM. La suite de integración es optativa en CI porque requiere Docker y SAM CLI.
-
-- estilo y errores comunes con Ruff;
-- la suite de pruebas con Pytest;
-- la validez del template SAM;
-- que la aplicación pueda construirse con `sam build`.
 
 FastAPI genera OpenAPI y Swagger UI en `/openapi.json` y `/docs` al ejecutar la aplicación localmente. El Gateway desplegado solo expone las rutas y métodos declarados en `template.yaml`; la documentación no se publica allí.

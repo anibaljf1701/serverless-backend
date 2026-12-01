@@ -17,6 +17,23 @@ Parameters:
     Type: String
     Default: ""
     Description: Optional DynamoDB endpoint override for local development.
+  AccessMode:
+    Type: String
+    Default: api-key
+    AllowedValues:
+      - api-key
+      - jwt
+    Description: FastAPI authorization mode; jwt requires the HTTP API JWT authorizer configuration below.
+  StageThrottleRateLimit:
+    Type: Number
+    Default: 100
+    MinValue: 1
+    Description: Best-effort API Gateway stage request rate limit for all routes.
+  StageThrottleBurstLimit:
+    Type: Number
+    Default: 200
+    MinValue: 1
+    Description: Best-effort API Gateway stage burst limit for all routes.
 
 Globals:
   Function:
@@ -31,6 +48,8 @@ Globals:
           Ref: AllowClientIdUpsert
         DYNAMODB_ENDPOINT_URL:
           Ref: DynamoDbEndpointUrl
+        ACCESS_MODE:
+          Ref: AccessMode
 
 Resources:
   PublicApi:
@@ -39,6 +58,13 @@ Resources:
       StageName: prod
       EndpointConfiguration:
         Type: REGIONAL
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit:
+            Ref: StageThrottleRateLimit
+          ThrottlingBurstLimit:
+            Ref: StageThrottleBurstLimit
       Cors:
         AllowOrigin:
           Fn::Sub: "'${AllowedOrigin}'"
@@ -48,6 +74,28 @@ Resources:
         UsagePlan:
           CreateUsagePlan: PER_API
           Description: API key usage plan for write operations
+
+  # JWT migration uses API Gateway HTTP API v2, not the REST API resource above.
+  # Set AccessMode=jwt, replace PublicApi with this resource, and change each
+  # event Type from Api to HttpApi and RestApiId to ApiId: !Ref PublicApi.
+  # Add Auth: { Authorizer: JwtAuthorizer } to POST, PUT, PATCH, and DELETE events.
+  # Parameters:
+  #   JwtIssuer:
+  #     Type: String
+  #   JwtAudience:
+  #     Type: String
+  # PublicApi:
+  #   Type: AWS::Serverless::HttpApi
+  #   Properties:
+  #     StageName: prod
+  #     Auth:
+  #       Authorizers:
+  #         JwtAuthorizer:
+  #           IdentitySource: "$request.header.Authorization"
+  #           JwtConfiguration:
+  #             issuer: !Ref JwtIssuer
+  #             audience:
+  #               - !Ref JwtAudience
 
   ApiFunction:
     Type: AWS::Serverless::Function

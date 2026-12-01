@@ -1,10 +1,19 @@
 import os
 from functools import lru_cache
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 import boto3
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from mangum import Mangum
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -66,13 +75,39 @@ def get_repository() -> ItemRepository:
 app = FastAPI(title="Serverless REST API", version="1.0.0")
 
 
+def verify_access(
+    request: Request,
+    x_api_key: Annotated[str | None, Header(alias="x-api-key")] = None,
+) -> None:
+    access_mode = os.environ.get("ACCESS_MODE", "api-key").lower()
+    if access_mode == "api-key":
+        if not x_api_key or not x_api_key.strip():
+            raise HTTPException(status_code=401, detail="API key required")
+        return
+
+    if access_mode == "jwt":
+        event = request.scope.get("aws.event", {})
+        authorizer = event.get("requestContext", {}).get("authorizer", {})
+        claims = authorizer.get("jwt", {}).get("claims")
+        if not isinstance(claims, dict) or not claims:
+            raise HTTPException(status_code=401, detail="JWT authorization required")
+        return
+
+    raise RuntimeError(f"Unsupported ACCESS_MODE: {access_mode}")
+
+
 @app.get("/health")
 @app.get("/healts")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/items", status_code=status.HTTP_201_CREATED, response_model=ItemRead)
+@app.post(
+    "/items",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ItemRead,
+    dependencies=[Depends(verify_access)],
+)
 async def create_item(
     data: ItemData,
     repository: ItemRepository = Depends(get_repository),
@@ -104,7 +139,11 @@ async def get_item(item_id: str, repository: ItemRepository = Depends(get_reposi
     return item
 
 
-@app.put("/items/{item_id}", response_model=ItemRead)
+@app.put(
+    "/items/{item_id}",
+    response_model=ItemRead,
+    dependencies=[Depends(verify_access)],
+)
 async def replace_item(
     item_id: str,
     data: ItemData,
@@ -120,7 +159,11 @@ async def replace_item(
     return item
 
 
-@app.patch("/items/{item_id}", response_model=ItemRead)
+@app.patch(
+    "/items/{item_id}",
+    response_model=ItemRead,
+    dependencies=[Depends(verify_access)],
+)
 async def patch_item(
     item_id: str,
     changes: ItemPatch,
@@ -132,7 +175,11 @@ async def patch_item(
     return item
 
 
-@app.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+@app.delete(
+    "/items/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(verify_access)],
+)
 async def delete_item(item_id: str, repository: ItemRepository = Depends(get_repository)) -> Response:
     if not repository.delete(item_id):
         raise HTTPException(status_code=404, detail="Item not found")
